@@ -4,12 +4,70 @@ import {
   createSubscriptionEffect,
   createEpicRegistry,
   EpicFn,
+  AnyAction,
 } from '../src/effects';
 import { action, payload, union } from 'ts-action';
 import { Subject, of, merge } from 'rxjs';
 import { map, take, switchMap } from 'rxjs/operators';
 
 describe('Effects', () => {
+  describe('createEffect typing', () => {
+    interface CounterState {
+      count: number;
+    }
+    const inc = action('INC', payload<number>());
+    const done = action('DONE');
+
+    it('types action$ and state$; a dispatching effect emits actions', (finish) => {
+      const effect = createEffect<CounterState>()((action$, state$) =>
+        action$.pipe(
+          ofType(inc),
+          switchMap(({ payload }) =>
+            state$.pipe(
+              take(1),
+              map((s) => done()),
+              map((a) => (payload + 0 >= 0 ? a : a)),
+            ),
+          ),
+        ),
+      );
+      const actions$ = new Subject<AnyAction>();
+      effect(actions$, of({ count: 1 }))
+        .pipe(take(1))
+        .subscribe((a) => {
+          expect(a.type).toBe('DONE');
+          finish();
+        });
+      actions$.next(inc(2));
+    });
+
+    it('a non-dispatching effect may emit anything and emits nothing', (finish) => {
+      const seen: number[] = [];
+      const effect = createEffect({ dispatch: false })((action$) =>
+        action$.pipe(
+          ofType(inc),
+          map(({ payload }) => payload),
+          map((n) => {
+            seen.push(n);
+            return n;
+          }),
+        ),
+      );
+      const actions$ = new Subject<AnyAction>();
+      const out: AnyAction[] = [];
+      effect(actions$, of(null)).subscribe({
+        next: (a) => out.push(a),
+        complete: () => {
+          expect(seen).toEqual([5]);
+          expect(out).toEqual([]);
+          finish();
+        },
+      });
+      actions$.next(inc(5));
+      actions$.complete();
+    });
+  });
+
   describe('ofType', () => {
     const add = action('ADD', payload<{ value: number }>());
     const remove = action('REMOVE', payload<{ id: number }>());
@@ -35,28 +93,47 @@ describe('Effects', () => {
       actions$.next(remove({ id: 4 }));
     });
 
-    // it('should filter actions by multiple action types', (done) => {
-    //   const actions$ = new Subject<any>();
+    it('should filter actions by multiple action types', (done) => {
+      const actions$ = new Subject<AnyAction>();
 
-    //   const filtered$ = actions$.pipe(
-    //     ofType(add, remove)
-    //   );
+      const filtered$ = actions$.pipe(ofType(add, remove));
 
-    //   const received: any[] = [];
-    //   filtered$.pipe(take(3)).subscribe((action: any) => {
-    //     received.push(action);
-    //     if (received.length === 3) {
-    //       expect(received.map(a => a.type)).toEqual(['ADD', 'REMOVE', 'ADD']);
-    //       done();
-    //     }
-    //   });
+      const received: string[] = [];
+      filtered$.pipe(take(3)).subscribe((action) => {
+        // typed as exactly ADD | REMOVE: narrowing by type reaches the payload
+        received.push(
+          action.type === add.type
+            ? `${action.type}:${action.payload.value}`
+            : `${action.type}:${action.payload.id}`,
+        );
+        if (received.length === 3) {
+          expect(received).toEqual(['ADD:1', 'REMOVE:2', 'ADD:3']);
+          done();
+        }
+      });
 
-    //   actions$.next(add({ value: 1 }));
-    //   actions$.next(remove({ id: 2 }));
-    //   actions$.next(clear());
-    //   actions$.next(add({ value: 3 }));
-    //   actions$.next(clear());
-    // });
+      actions$.next(add({ value: 1 }));
+      actions$.next(remove({ id: 2 }));
+      actions$.next(clear());
+      actions$.next(add({ value: 3 }));
+      actions$.next(clear());
+    });
+
+    it('types the payload after ofType (no cast)', (done) => {
+      const actions$ = new Subject<AnyAction>();
+      actions$
+        .pipe(
+          ofType(add),
+          map(({ payload }) => payload.value * 2),
+          take(1),
+        )
+        .subscribe((doubled: number) => {
+          expect(doubled).toBe(8);
+          done();
+        });
+      actions$.next(clear());
+      actions$.next(add({ value: 4 }));
+    });
   });
 
   describe('createEffect', () => {

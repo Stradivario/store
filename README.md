@@ -390,13 +390,34 @@ Creates a reactive store.
 - `epic$?: EpicFn<State, ActionsUnion>` - Effects epic function
 - `devTools?: boolean | DevToolsOptions` - Redux DevTools extension bridge (see above)
 
-### `ofType<Action>(...actionCreators)`
+### `AnyAction`, `ActionCreator`, `ActionOf<typeof creator>`
 
-Filters an action stream by action type(s).
+The generic action (`{ type: string }`) every action is, an action creator
+(ts-action's `action()`), and the actions a creator makes.
 
-### `createEffect(options?)`
+### `ofType(...actionCreators)`
 
-Factory for creating effects. Options: `{ dispatch: true | false }`
+Filters an action stream by action type(s) and NARROWS it: after
+`ofType(add)` the action is exactly `add`'s, payload typed; after
+`ofType(add, remove)` it is the union, narrowed by `type`. No type argument
+and no cast.
+
+### `createEffect<State, Action = AnyAction>(options?)`
+
+Factory for creating effects. `state$` is `Observable<State>`, `action$` is
+`Observable<Action>`. A dispatching effect emits actions; `{ dispatch: false }`
+may emit anything (it is dropped).
+
+```typescript
+save$ = createEffect<NotesState>()((action$, state$) =>
+  action$.pipe(
+    ofType(saveNote),
+    withLatestFrom(state$),
+    exhaustMap(([{ payload }, state]) => api.save(payload, state.draft)),
+    map((note) => noteSaved(note)),
+  ),
+);
+```
 
 ### `createSubscriptionEffect(destroy$)`
 
@@ -419,5 +440,16 @@ Type definition for epic functions:
 ```
 
 ## Changelog
+
+### 7.0.0
+
+- Typed effects: `AnyAction`, `ActionCreator<A>` (no `any` payload),
+  `ActionOf<C>`. `ofType(...)` narrows to the creators' actions (several
+  creators with different payloads included). `createEffect<State, Action>()`
+  types `action$` and `state$`, and `{ dispatch: false }` effects may emit
+  anything.
+- **Breaking:** the type arguments of `createEffect` are now `<State, Action>`
+  (they were `<Action, State>`). `ofType` takes no type argument:
+  `ofType<RenderAction>(a, b)` becomes `ofType(a, b)`.
 
 ## Want to help?

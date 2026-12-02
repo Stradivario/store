@@ -2,13 +2,25 @@ import { merge, Observable, of, Subject } from 'rxjs';
 import { catchError, filter, ignoreElements, takeUntil, tap } from 'rxjs/operators';
 
 /**
- * Action creator interface - has a `type` property and is callable
+ * The generic action: anything with a `type`. Every action of every store
+ * is one (ts-action's `action()` makes them). A store's own union extends it.
  */
-export interface ActionCreator<A = any> {
+export interface AnyAction {
   type: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (payload?: any): A;
 }
+
+/**
+ * An action creator: has a `type` and makes actions (ts-action's
+ * `action('[x] y', payload<T>())` is one). `never[]` parameters accept a
+ * creator of any payload without `any`.
+ */
+export interface ActionCreator<A extends AnyAction = AnyAction> {
+  type: string;
+  (...args: never[]): A;
+}
+
+/** The actions a creator (or a union of creators) makes. */
+export type ActionOf<C extends ActionCreator> = ReturnType<C>;
 
 /**
  * Options for createEffect
@@ -18,41 +30,66 @@ export interface EffectOptions {
 }
 
 /**
- * ofType filter - accepts action creators, extracts their `.type` for filtering
+ * ofType - only the actions of these creators, typed as EXACTLY those:
+ * after `ofType(add)` the payload is `add`'s; after `ofType(add, remove)` a
+ * union, narrowed by `type`.
  * Usage: action$.pipe(ofType(actionCreator1, actionCreator2))
  */
-export function ofType<A>(
-  ...actionCreators: ActionCreator<A>[]
-): (action$: Observable<A>) => Observable<A> {
-  return (action$: Observable<A>): Observable<A> => {
-    return action$.pipe(
-      filter((action): action is A =>
-        actionCreators.some((creator) => creator.type === (action as any).type),
+export function ofType<C extends ActionCreator[]>(
+  ...actionCreators: C
+): <I extends AnyAction>(
+  action$: Observable<I>,
+) => Observable<ActionOf<C[number]>> {
+  const types = new Set(actionCreators.map((creator) => creator.type));
+  return <I extends AnyAction>(action$: Observable<I>) =>
+    action$.pipe(
+      filter((action: AnyAction): action is ActionOf<C[number]> =>
+        types.has(action.type),
       ),
-    );
-  };
+    ) as Observable<ActionOf<C[number]>>;
 }
 
-export type EffectFactory<A, S = unknown> = (
+/**
+ * An effect as the store runs it: the actions and the state in, actions
+ * out. `A` is the store's action type (default: any action).
+ */
+export type EffectFactory<A extends AnyAction = AnyAction, S = unknown> = (
   action$: Observable<A>,
   state$: Observable<S>,
 ) => Observable<A>;
 
+/** What an effect is written as; `Out` is what it emits. */
+export type EffectBody<S, Out, A extends AnyAction = AnyAction> = (
+  action$: Observable<A>,
+  state$: Observable<S>,
+) => Observable<Out>;
+
 /**
- * createEffect - factory pattern for creating effects
- * Usage: createEffect()(action$ => action$.pipe(ofType(...), switchMap(...)))
- * Usage with state: createEffect()((action$, state$) => action$.pipe(ofType(...), withLatestFrom(state$), ...))
+ * createEffect - factory pattern for creating effects.
+ * `S` is the state `state$` carries, `A` the store's actions.
+ *
+ *   createEffect()(action$ => action$.pipe(ofType(load), switchMap(...)))
+ *   createEffect<NotesState>()((action$, state$) =>
+ *     action$.pipe(ofType(save), withLatestFrom(state$), ...))
+ *   createEffect({ dispatch: false })(action$ => action$.pipe(tap(...)))
+ *
+ * A dispatching effect emits actions; `{ dispatch: false }` may emit
+ * anything (it is dropped).
  */
-export function createEffect<A = any, S = unknown>(
+export function createEffect<S = unknown, A extends AnyAction = AnyAction>(
+  options?: EffectOptions & { dispatch?: true },
+): (effectFactory: EffectBody<S, A, A>) => EffectFactory<A, S>;
+export function createEffect<S = unknown, A extends AnyAction = AnyAction>(
+  options: EffectOptions & { dispatch: false },
+): (effectFactory: EffectBody<S, unknown, A>) => EffectFactory<A, S>;
+export function createEffect<S = unknown, A extends AnyAction = AnyAction>(
   options: EffectOptions = { dispatch: true },
 ) {
-  return (
-    effectFactory: EffectFactory<A, S>,
-  ): EffectFactory<A, S> => {
+  return (effectFactory: EffectBody<S, unknown, A>): EffectFactory<A, S> => {
     return (action$: Observable<A>, state$: Observable<S>): Observable<A> => {
-      const mappedEffect$: Observable<A> = effectFactory(action$, state$);
+      const mappedEffect$ = effectFactory(action$, state$);
 
-      if (!options.dispatch) {
+      if (options.dispatch === false) {
         return mappedEffect$.pipe(
           ignoreElements(),
           catchError((error) => {
@@ -62,7 +99,8 @@ export function createEffect<A = any, S = unknown>(
         );
       }
 
-      return mappedEffect$.pipe(
+      // a dispatching body was typed to emit `A` (the overload above)
+      return (mappedEffect$ as Observable<A>).pipe(
         catchError((error) => {
           console.error('[Effect] Error:', error);
           return of();
@@ -78,7 +116,7 @@ export function createEffect<A = any, S = unknown>(
  * Usage with state: createSubscriptionEffect(destroy$)((action$, state$) => ...)
  */
 export function createSubscriptionEffect(destroy$: Subject<void>) {
-  return <A, S = unknown>(
+  return <A extends AnyAction = AnyAction, S = unknown>(
     effectFactory: EffectFactory<A, S>,
   ): EffectFactory<A, S> => {
     return (action$: Observable<A>, state$: Observable<S>): Observable<A> => {
@@ -107,7 +145,7 @@ export type EpicFn<State, A> = (
  * Usage: epic$ = createEpicRegistry(effect1, effect2, effect3)
  * Each effect may optionally receive state$ as a second argument.
  */
-export function createEpicRegistry<State, A>(
+export function createEpicRegistry<State, A extends AnyAction = AnyAction>(
   ...effects: Array<EffectFactory<A, State>>
 ): EpicFn<State, A> {
   return (action$, state$): Observable<A> => {
