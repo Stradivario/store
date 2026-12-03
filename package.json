@@ -1,12 +1,12 @@
 {
   "name": "@rxdi/redux-store",
-  "version": "7.0.0",
+  "version": "7.0.1",
   "description": "Reactive state container",
   "author": "Zdravko Tatarski",
   "license": "MIT",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "module": "./dist/index.js",
+  "module": "./dist/esm/index.js",
   "typings": "./dist/index.d.ts",
   "files": [
     "dist"
@@ -14,7 +14,7 @@
   "homepage": "https://github.com/reactive-redux/store",
   "scripts": {
     "start": "nodemon",
-    "build": "npm run clean:dist && tsc",
+    "build": "npm run clean:dist && tsc && tsc -p tsconfig.esm.json",
     "push:publish": "git push --follow-tags && npm publish",
     "test": "./node_modules/.bin/jest",
     "test:watch": "./node_modules/.bin/jest --watch",
@@ -38,5 +38,6 @@
     "state container",
     "reactive container",
     "reactive store"
-  ]
+  ],
+  "sideEffects": false
 }

@@ -441,6 +441,15 @@ Type definition for epic functions:
 
 ## Changelog
 
+### 7.0.1
+
+- ES module build for bundlers: `module` -> `dist/esm/index.js` (named
+  `rxjs` / `rxjs/operators` imports), `sideEffects: false`. Bundlers now
+  tree-shake rxjs through the store - a `require('rxjs')` from the
+  CommonJS build pulled in all of rxjs (a web component bundle went from
+  53 KB to 39 KB gzip). `main` (Node, jest) stays CommonJS, no `exports`
+  map, so nothing changes for Node or deep imports.
+
 ### 7.0.0
 
 - Typed effects: `AnyAction`, `ActionCreator<A>` (no `any` payload),
